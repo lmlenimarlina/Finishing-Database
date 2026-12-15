@@ -31,29 +31,16 @@ def init_gspread():
         "https://www.googleapis.com/auth/drive.readonly"
     ]
 
-    # 1. Coba pakai Streamlit Secrets jika tersedia
-    try:
-        if "gcp_service_account" in st.secrets:
-            creds_dict = dict(st.secrets["gcp_service_account"])
-            creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-            return gspread.authorize(creds)
-    except Exception:
-        pass
-
-    # 2. Fallback jika dijalankan di Google Colab (bukan Streamlit Cloud)
-    try:
-        from google.colab import auth
-        from google.auth import default
-        auth.authenticate_user()
-        creds, _ = default()
-        return gspread.authorize(creds)
-    except Exception as e:
+    if "gcp_service_account" not in st.secrets:
         st.error(
-            "Kredensial Google Sheets belum ditemukan. "
-            "Jika di Streamlit Cloud, isi `[gcp_service_account]` pada **Settings > Secrets**."
+            "Secret `gcp_service_account` belum diatur. "
+            "Buka **Manage app > Settings > Secrets** di Streamlit Cloud dan isi kredensial Service Account."
         )
-        st.exception(e)
         st.stop()
+
+    creds_dict = dict(st.secrets["gcp_service_account"])
+    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
+    return gspread.authorize(creds)
 
 @st.cache_data(ttl=60)
 def load_sheet_raw_data(sheet_name):
