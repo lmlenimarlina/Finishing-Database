@@ -1,7 +1,6 @@
+import urllib.parse
 import streamlit as st
 import pandas as pd
-import gspread
-from google.oauth2.service_account import Credentials
 from datetime import datetime
 import pytz
 
@@ -24,31 +23,18 @@ def get_today_sheet_name():
     now = datetime.now(tz)
     return f"{now.day} {BULAN_ID[now.month]}"
 
-@st.cache_resource
-def init_gspread():
-    scopes = [
-        "https://www.googleapis.com/auth/spreadsheets.readonly",
-        "https://www.googleapis.com/auth/drive.readonly"
-    ]
-
-    if "gcp_service_account" not in st.secrets:
-        st.error(
-            "Secret `gcp_service_account` belum diatur. "
-            "Buka **Manage app > Settings > Secrets** di Streamlit Cloud dan isi kredensial Service Account."
-        )
-        st.stop()
-
-    creds_dict = dict(st.secrets["gcp_service_account"])
-    creds = Credentials.from_service_account_info(creds_dict, scopes=scopes)
-    return gspread.authorize(creds)
+def build_csv_url(sheet_name: str) -> str:
+    encoded_sheet = urllib.parse.quote(sheet_name)
+    return (
+        f"https://docs.google.com/spreadsheets/d/{SPREADSHEET_ID}"
+        f"/gviz/tq?tqx=out:csv&sheet={encoded_sheet}"
+    )
 
 @st.cache_data(ttl=60)
-def load_sheet_raw_data(sheet_name):
-    client = init_gspread()
-    sh = client.open_by_key(SPREADSHEET_ID)
-    worksheet = sh.worksheet(sheet_name)
-    all_values = worksheet.get_all_values()
-    return all_values, [ws.title for ws in sh.worksheets()]
+def load_sheet_by_name(sheet_name: str):
+    url = build_csv_url(sheet_name)
+    df = pd.read_csv(url, header=None, dtype=str).fillna("")
+    return df.values.tolist()
 
 def style_wip_table(df):
     def highlight_rows(row):
@@ -66,36 +52,35 @@ def style_wip_table(df):
     return df.style.apply(highlight_rows, axis=1)
 
 def main():
-    default_sheet = get_today_sheet_name()
+    today_sheet = get_today_sheet_name()
 
     with st.sidebar:
         st.header("⚙️ Pengaturan Sheet")
         mode_tanggal = st.radio(
             "Mode Pemilihan Sheet:",
-            ["Otomatis (Tanggal Hari Ini)", "Pilih Manual"],
+            ["Otomatis (Tanggal Hari Ini)", "Input Nama Sheet Manual"],
             index=0
         )
+        if mode_tanggal == "Input Nama Sheet Manual":
+            target_sheet = st.text_input("Nama Sheet (contoh: 15 Des)", value=today_sheet).strip()
+        else:
+            target_sheet = today_sheet
+
         if st.button("🔄 Refresh Data Sekarang"):
             st.cache_data.clear()
             st.rerun()
 
-    client = init_gspread()
-    sh = client.open_by_key(SPREADSHEET_ID)
-    available_sheets = [ws.title for ws in sh.worksheets()]
+    try:
+        raw_data = load_sheet_by_name(target_sheet)
+    except Exception as e:
+        st.error(
+            f"Gagal memuat sheet **{target_sheet}**. Pastikan:\n"
+            "1. Pengaturan Share Google Sheets sudah **Anyone with the link — Viewer**.\n"
+            "2. Nama tab sheet sesuai format (misalnya `15 Des`) dan sudah tersedia di spreadsheet."
+        )
+        st.exception(e)
+        return
 
-    if mode_tanggal == "Otomatis (Tanggal Hari Ini)":
-        target_sheet = default_sheet
-        if target_sheet not in available_sheets:
-            st.warning(
-                f"Sheet untuk hari ini (**{target_sheet}**) belum ditemukan. "
-                f"Menampilkan sheet pertama yang tersedia (**{available_sheets[0]}**)."
-            )
-            target_sheet = available_sheets[0]
-    else:
-        default_idx = available_sheets.index(default_sheet) if default_sheet in available_sheets else 0
-        target_sheet = st.sidebar.selectbox("Pilih Nama Sheet:", available_sheets, index=default_idx)
-
-    raw_data, _ = load_sheet_raw_data(target_sheet)
     if not raw_data:
         st.warning("Sheet kosong.")
         return
